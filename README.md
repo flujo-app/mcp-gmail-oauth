@@ -34,9 +34,10 @@ In HTTP mode, the server publishes protected-resource and authorization-server m
 ## Requirements
 
 - Node.js 22.13 or newer
-- A Google Cloud project with the Gmail API enabled
-- A configured Google OAuth consent screen
-- A Google OAuth client JSON file of the correct application type
+
+Local stdio installs use the bundled FLUJO Desktop OAuth identity and do not need
+a Google client file. Self-hosted OAuth projects and HTTP/remote deployments have
+the additional Google Cloud requirements described below.
 
 The server requests `openid`, `email`, `profile`, and `https://www.googleapis.com/auth/gmail.modify`. Google classifies `gmail.modify` as a restricted scope. Public deployments may require OAuth app verification and, when restricted-scope data is stored or transmitted through a server, a security assessment. Review the current [Google Gmail scope requirements](https://developers.google.com/workspace/gmail/api/auth/scopes).
 
@@ -57,19 +58,23 @@ node dist/cli.js --help
 
 The npm binary name is `mcp-gmail-oauth` when the package is installed as a package.
 
-## Create the Google OAuth clients
+## Google OAuth clients
 
-Google treats installed/desktop and web-server OAuth clients as different application types. This server enforces that distinction, so one client JSON cannot be reused for both transports.
+Google treats installed/desktop and web-server OAuth clients as different application types. This server enforces that distinction, so one client cannot be reused for both transports.
 
-### Stdio: Desktop app client
+### Stdio: bundled by default
 
-Create an OAuth client with application type **Desktop app** and download its JSON. Stdio authorization opens an ephemeral listener on `127.0.0.1` and sends Google a runtime redirect such as:
+Stdio uses the public FLUJO Desktop OAuth client ID bundled with this package. A native-app client ID identifies the Google consent screen; it is not a secret, and the authorization-code exchange does not require a client secret. Each authorization still uses PKCE, random state and nonce values, and an ephemeral loopback listener on `127.0.0.1` with a runtime redirect such as:
 
 ```text
 http://127.0.0.1:49152
 ```
 
 The port changes per authorization attempt. This is Google’s desktop loopback flow; the listener accepts only the root callback, atomically binds state to that exact attempt, times out after ten minutes, and closes after completion. Stray or mismatched localhost requests cannot consume another attempt or disable timeout cleanup.
+
+The packaged `google-desktop-client.json` contains that same public ID without a client secret. It keeps older FLUJO configurations that explicitly named the file working; new installs do not need to pass it.
+
+To use a separate Google Cloud project, create a **Desktop app** OAuth client and pass its downloaded JSON with `--google-client` or `GOOGLE_OAUTH_CLIENT_FILE`. The Gmail API, consent screen, publishing status, test users, and restricted-scope verification for that override belong to the self-hoster.
 
 ### HTTP/remote: Web application client
 
@@ -90,16 +95,12 @@ Scheme, hostname, port, path, and trailing-slash behavior matter. Google require
 
 The intended hosting origin is required because it defines all externally visible security identifiers and endpoints, including the OAuth issuer, MCP resource audience, metadata URLs, and Google callback. The server deliberately does not infer them from `Host` or forwarded headers.
 
-Keep downloaded client JSON outside the repository. The `.gitignore` excludes common client-secret filenames, but that is not a substitute for secret management.
+Keep downloaded override JSON outside the repository. A Web client secret is a server credential. The bundled stdio default contains only a public Desktop client ID, not a client secret.
 
 ## Run over stdio
 
 ```sh
-node dist/cli.js \
-  --transport stdio \
-  --google-client /absolute/path/to/google-desktop-client.json \
-  --database /absolute/path/to/mcp-gmail-oauth.sqlite \
-  --local-user-id my-local-profile
+node dist/cli.js --transport stdio --local-user-id my-local-profile
 ```
 
 Example MCP server configuration after building the repository:
@@ -110,11 +111,9 @@ Example MCP server configuration after building the repository:
     "gmail": {
       "command": "node",
       "args": [
-        "/absolute/path/to/mcp-gmail-oauth/dist/cli.js",
+        "dist/cli.js",
         "--transport",
         "stdio",
-        "--google-client",
-        "/absolute/path/to/google-desktop-client.json",
         "--local-user-id",
         "my-local-profile"
       ]
@@ -123,7 +122,9 @@ Example MCP server configuration after building the repository:
 }
 ```
 
-The MCP client must support and negotiate the stdio OAuth extension plus URL elicitation to initiate the first Google connection. A client without that support can see the Gmail business tools but has no supported way to start authorization; calls return an ordinary `authorization_required` tool result until the account is connected. A negotiated client receives the extension’s namespaced `-32042` JSON-RPC recovery error when a Gmail call discovers missing, expired, or revoked authorization, after which it should request fresh status and offer a user-initiated start flow.
+FLUJO can install this configuration, start the process, complete the MCP handshake, and then offer Google authorization without asking for a credential path. The user must still explicitly approve opening Google and grant Gmail access; authorization is never launched by an unattended connection test.
+
+Other MCP clients must support and negotiate the stdio OAuth extension plus URL elicitation to initiate the first Google connection. A client without that support can see the Gmail business tools but has no supported way to start authorization; calls return an ordinary `authorization_required` tool result until the account is connected. A negotiated client receives the extension’s namespaced `-32042` JSON-RPC recovery error when a Gmail call discovers missing, expired, or revoked authorization, after which it should request fresh status and offer a user-initiated start flow.
 
 Use a stable, private `--local-user-id`. Profiles using the same value and database resolve to the same local principal.
 
@@ -246,7 +247,7 @@ CLI options take precedence over environment variables.
 |---|---|---|---|
 | Transport | `--transport stdio\|http\|remote` | `MCP_GMAIL_TRANSPORT` | `stdio` |
 | SQLite path | `--database <path>` | `MCP_GMAIL_DB_PATH` | `~/.mcp-gmail-oauth/mcp-gmail-oauth.sqlite` |
-| Google client JSON | `--google-client <path>` | `GOOGLE_OAUTH_CLIENT_FILE` | required |
+| Google client JSON override | `--google-client <path>` | `GOOGLE_OAUTH_CLIENT_FILE` | bundled Desktop client in stdio; required Web client in HTTP |
 | Stdio local identity | `--local-user-id <id>` | `MCP_GMAIL_LOCAL_USER_ID` | `local` |
 | HTTP listener | `--listen <host:port>` | `MCP_GMAIL_LISTEN` | `127.0.0.1:3000` |
 | External origin | `--public-base-url <origin>` | `MCP_GMAIL_PUBLIC_BASE_URL` | derived listener origin in HTTP mode |

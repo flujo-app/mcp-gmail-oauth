@@ -18,6 +18,7 @@
   },
   "files": [
     "dist",
+    "google-desktop-client.json",
     "README.md",
     "SECURITY.md",
     "STDIO-OAUTH-EXTENSION.md",

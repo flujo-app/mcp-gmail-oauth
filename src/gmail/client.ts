@@ -1,3 +1,4 @@
+import { ClientAuthentication } from 'google-auth-library';
 import { google, type gmail_v1 } from 'googleapis';
 
 import { GMAIL_MODIFY_SCOPE } from '../auth/google-oauth.js';
@@ -28,7 +29,9 @@ export class GmailClientFactory {
 
     const oauth = new google.auth.OAuth2({
       clientId: this.clientConfig.clientId,
-      clientSecret: this.clientConfig.clientSecret,
+      ...(this.clientConfig.clientSecret === undefined
+        ? { clientAuthentication: ClientAuthentication.None }
+        : { clientSecret: this.clientConfig.clientSecret }),
     });
     oauth.setCredentials(toGoogleCredentials(connection.tokens));
     oauth.on('tokens', (tokens) => {

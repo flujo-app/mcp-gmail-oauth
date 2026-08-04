@@ -21,7 +21,7 @@ export type TransportMode = 'stdio' | 'http';
 export interface AppConfig {
   transport: TransportMode;
   databasePath: string;
-  googleClientPath: string;
+  googleClientPath?: string;
   localUserId: string;
   listenHost: string;
   listenPort: number;
@@ -74,8 +74,13 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     raw.databasePath ?? process.env['MCP_GMAIL_DB_PATH'] ?? defaultDatabasePath,
   );
   const googleClientPath = raw.googleClientPath ?? process.env['GOOGLE_OAUTH_CLIENT_FILE'];
-  if (googleClientPath === undefined || googleClientPath.trim() === '') {
-    throw new Error('A Google OAuth client JSON file is required. Pass --google-client or GOOGLE_OAUTH_CLIENT_FILE.');
+  if (
+    transport === 'http'
+    && (googleClientPath === undefined || googleClientPath.trim() === '')
+  ) {
+    throw new Error(
+      'HTTP transport requires a Google Web OAuth client JSON file. Pass --google-client or GOOGLE_OAUTH_CLIENT_FILE.',
+    );
   }
 
   const listen = raw.listen ?? process.env['MCP_GMAIL_LISTEN'] ?? '127.0.0.1:3000';
@@ -168,7 +173,9 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   return {
     transport,
     databasePath,
-    googleClientPath: path.resolve(googleClientPath),
+    ...(googleClientPath === undefined || googleClientPath.trim() === ''
+      ? {}
+      : { googleClientPath: path.resolve(googleClientPath) }),
     localUserId: raw.localUserId ?? process.env['MCP_GMAIL_LOCAL_USER_ID'] ?? 'local',
     listenHost,
     listenPort,

@@ -1,4 +1,5 @@
 import {
+  ClientAuthentication,
   CodeChallengeMethod,
   type LoginTicket,
   OAuth2Client,
@@ -315,7 +316,9 @@ export class GoogleOAuthBroker {
     }
     return new OAuth2Client({
       clientId: this.client.clientId,
-      clientSecret: this.client.clientSecret,
+      ...(this.client.clientSecret === undefined
+        ? { clientAuthentication: ClientAuthentication.None }
+        : { clientSecret: this.client.clientSecret }),
       redirectUri,
     });
   }

@@ -9,7 +9,11 @@ import { loadOrCreateEncryptionKey } from './auth/encryption-key.js';
 import { GoogleOAuthBroker } from './auth/google-oauth.js';
 import { LocalOAuthCoordinator } from './auth/local-oauth-coordinator.js';
 import { resolveConfig, isLoopbackHost, type RawConfig } from './config/config.js';
-import { loadGoogleClientConfig, type GoogleClientConfig } from './config/google-client.js';
+import {
+  bundledGoogleDesktopClient,
+  loadGoogleClientConfig,
+  type GoogleClientConfig,
+} from './config/google-client.js';
 import { GmailClientFactory } from './gmail/client.js';
 import { createHttpApp } from './http-app.js';
 import { MILLISECONDS_PER_DAY } from './oauth/defaults.js';
@@ -99,7 +103,9 @@ async function main(): Promise<void> {
   validateHostedSecrets(config);
   const key = await loadOrCreateEncryptionKey(config.databasePath, config.encryptionKey);
   const store = new SqliteStore(config.databasePath, key);
-  const googleClient = await loadGoogleClientConfig(config.googleClientPath);
+  const googleClient = config.googleClientPath === undefined
+    ? bundledGoogleDesktopClient()
+    : await loadGoogleClientConfig(config.googleClientPath);
   validateGoogleClientForTransport(googleClient, config.transport, config.publicBaseUrl);
   const googleBroker = new GoogleOAuthBroker(googleClient, store, logger);
   const gmail = new GmailClientFactory(googleClient, store, logger);
@@ -182,7 +188,7 @@ function createCommand(): Command {
     .version('0.1.0')
     .option('--transport <mode>', 'stdio, http, or remote (alias for http)')
     .option('--database <path>', 'path to the shared SQLite database')
-    .option('--google-client <path>', 'Google OAuth Desktop/Web client JSON file')
+    .option('--google-client <path>', 'override the bundled Desktop client, or provide an HTTP Web client JSON file')
     .option('--local-user-id <id>', 'stable local principal identifier for stdio mode')
     .option('--listen <host:port>', 'HTTP bind address')
     .option('--public-base-url <url>', 'externally visible HTTP(S) origin')

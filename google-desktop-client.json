@@ -1,0 +1,10 @@
+{
+  "installed": {
+    "client_id": "973643280815-gubvimmic9e05momh2q6v47lfn55js8r.apps.googleusercontent.com",
+    "auth_uri": "https://accounts.google.com/o/oauth2/v2/auth",
+    "token_uri": "https://oauth2.googleapis.com/token",
+    "redirect_uris": [
+      "http://localhost"
+    ]
+  }
+}

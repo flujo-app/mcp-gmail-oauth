@@ -17,7 +17,7 @@ The system has two independent authorization boundaries:
 
 Google tokens are never accepted as MCP bearer tokens and are never returned through MCP. MCP tokens are never sent to Google.
 
-Stdio has no bearer-token layer. Its trust boundary is the local OS user, the process-launch configuration, the MCP host, and permissions on the Google client JSON, SQLite files, and encryption key. The custom stdio extension controls only downstream Google authorization.
+Stdio has no bearer-token layer. Its trust boundary is the local OS user, the process-launch configuration, the MCP host, and permissions on the SQLite files, encryption key, and any self-hosted Google client override. The custom stdio extension controls only downstream Google authorization.
 
 ## Implemented controls
 
@@ -116,11 +116,11 @@ Localhost HTTP is for development only and is rejected unless `--allow-insecure-
 
 ## Secrets and stored data
 
-### Google client JSON
+### Google OAuth clients
 
-Keep both Desktop and Web client JSON files outside the repository. The Web client secret is a server credential. A Desktop client secret cannot be kept confidential from a local installed application, but its file should still not be published or included in logs and support bundles.
+The stdio default embeds only FLUJO's public Desktop client ID; native applications cannot keep a client secret confidential, and Google permits the installed-app token exchange without one. This identifies the consent screen but does not grant access to any account. Authorization still requires the user's browser consent, and issued tokens are encrypted locally.
 
-Do not use the supplied development client file in a public image or source distribution. Do not put a client secret directly in command-line arguments.
+Self-hosters can override the default with a Desktop client JSON. HTTP/remote deployments must provide a Web client JSON, whose client secret is a server credential. Keep override files outside the repository and out of logs and support bundles. Do not put a client secret directly in command-line arguments.
 
 ### Encryption key
 

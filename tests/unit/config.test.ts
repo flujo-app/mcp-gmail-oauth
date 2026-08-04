@@ -1,8 +1,28 @@
+import path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { resolveConfig, type RawConfig } from '../../src/config/config.js';
 
 describe('resolveConfig', () => {
+  it('starts stdio with the bundled FLUJO Desktop OAuth client by default', () => {
+    expect(resolveConfig({ transport: 'stdio' }).googleClientPath).toBeUndefined();
+  });
+
+  it('still requires an explicit Web OAuth client for HTTP transport', () => {
+    expect(() => resolveConfig({
+      transport: 'http',
+      allowInsecureHttp: true,
+    })).toThrow(/HTTP transport requires a Google Web OAuth client/u);
+  });
+
+  it('preserves a self-hosted Desktop OAuth client override', () => {
+    expect(resolveConfig({
+      transport: 'stdio',
+      googleClientPath: 'google.json',
+    }).googleClientPath).toBe(path.resolve('google.json'));
+  });
+
   it('derives port-agnostic host allowlists for localhost and hosted origins', () => {
     expect(resolveConfig({
       transport: 'http',
