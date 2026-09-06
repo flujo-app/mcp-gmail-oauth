@@ -134,7 +134,7 @@ describe('embedded HTTP OAuth server', () => {
     expect(consent.response.headers.get('cache-control')).toBe('no-store');
     expect(consent.response.headers.get('content-security-policy')).toContain("default-src 'none'");
     expect(consent.response.headers.get('x-frame-options')).toBe('DENY');
-    expect(consent.html).toContain('Unverified dynamically registered client');
+    expect(consent.html).toContain('Unverified OAuth client');
     expect(consent.html).toContain('http://127.0.0.1:9876/callback');
     expect(consent.html).toContain('Gmail capabilities include searching and reading mail');
     expect(consent.html).toContain('Renewable unattended access');
@@ -611,6 +611,11 @@ class FakeOAuthStore implements OAuthStore {
     return true;
   }
 
+  public saveCimdOAuthClient(client: OAuthClient, options: { maxClients: number; inactiveBefore: number; now?: number }): boolean {
+    if (this.#clients.has(client.clientId)) { this.saveOAuthClient(client); return true; }
+    return this.registerDynamicOAuthClient(client, options);
+  }
+
   public getOAuthClient(clientId: string): OAuthClient | undefined {
     return this.#clients.get(clientId);
   }
@@ -922,6 +927,7 @@ class FakeGoogleBroker implements RemoteGoogleOAuthBroker {
       attempt,
       principal: this.principal,
       connection: {
+        connectionId: 'fixture-generation',
         principalId: this.principal.id,
         googleClientId: 'google-client',
         googleSubject: 'google-subject',

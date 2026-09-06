@@ -1,4 +1,4 @@
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer, type Server, type ServerResponse, type IncomingMessage } from 'node:http';
 
 import {
   GoogleAuthorizationError,
@@ -23,6 +23,8 @@ interface InternalPending extends PendingLocalAuthorization {
   redirectUri: string;
   timeout: NodeJS.Timeout | undefined;
   terminal: boolean;
+  controller: AbortController;
+  exchanging: boolean;
   resolveCompletion: (value: GoogleAuthorizationResult) => void;
   rejectCompletion: (reason: unknown) => void;
 }
@@ -38,6 +40,8 @@ type TerminalOutcome =
 
 export class LocalOAuthCoordinator {
   readonly #pending = new Map<string, InternalPending>();
+  readonly #starting = new Map<string, Promise<PendingLocalAuthorization>>();
+  #closed = false;
 
   public constructor(
     private readonly broker: LocalGoogleOAuthBroker,
@@ -46,6 +50,19 @@ export class LocalOAuthCoordinator {
   ) {}
 
   public async start(principalId: string): Promise<PendingLocalAuthorization> {
+    if (this.#closed) throw new Error('Google authorization coordinator is closed.');
+    const starting = this.#starting.get(principalId);
+    if (starting !== undefined) return starting;
+    if (this.#starting.size + this.#pending.size >= 16 && !this.#pending.has(principalId)) {
+      throw new Error('Too many pending Google authorizations.');
+    }
+    const promise = this.startListener(principalId);
+    this.#starting.set(principalId, promise);
+    try { return await promise; }
+    finally { this.#starting.delete(principalId); }
+  }
+
+  private async startListener(principalId: string): Promise<PendingLocalAuthorization> {
     const existing = this.#pending.get(principalId);
     if (existing !== undefined && existing.expiresAt > Date.now()) {
       return existing;
@@ -59,7 +76,7 @@ export class LocalOAuthCoordinator {
       );
     }
 
-    const server = createServer();
+    const server = createServer({ maxHeaderSize: 8_192, requestTimeout: 15_000, headersTimeout: 10_000 });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', () => {
@@ -67,6 +84,10 @@ export class LocalOAuthCoordinator {
         resolve();
       });
     });
+    if (this.#closed) {
+      await closeServer(server);
+      throw new Error('Google authorization coordinator is closed.');
+    }
     const address = server.address();
     if (address === null || typeof address === 'string') {
       server.close();
@@ -99,11 +120,13 @@ export class LocalOAuthCoordinator {
       redirectUri,
       timeout: undefined,
       terminal: false,
+      controller: new AbortController(),
+      exchanging: false,
       resolveCompletion,
       rejectCompletion,
     };
     server.on('request', (request, response) => {
-      void this.handleCallback(principalId, pending, request.url, response);
+      void this.handleCallback(principalId, pending, request, response);
     });
     server.on('error', (error) => {
       this.logger.error('Google loopback listener failed.', { error: error.message });
@@ -145,6 +168,7 @@ export class LocalOAuthCoordinator {
   }
 
   public async cancel(principalId: string): Promise<void> {
+    await this.#starting.get(principalId)?.catch(() => undefined);
     const pending = this.#pending.get(principalId);
     if (pending !== undefined) {
       await this.finishPending(
@@ -157,6 +181,8 @@ export class LocalOAuthCoordinator {
   }
 
   public async close(): Promise<void> {
+    this.#closed = true;
+    await Promise.allSettled([...this.#starting.values()]);
     await Promise.all(
       [...this.#pending.entries()].map(([principalId, pending]) =>
         this.finishPending(
@@ -171,11 +197,20 @@ export class LocalOAuthCoordinator {
   private async handleCallback(
     principalId: string,
     pending: InternalPending,
-    requestUrl: string | undefined,
+    request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
     try {
-      const url = new URL(requestUrl ?? '/', 'http://127.0.0.1');
+      const requestUrl = request.url ?? '/';
+      if (request.method !== 'GET' || request.headers.host !== new URL(pending.redirectUri).host
+        || request.headers.origin !== undefined || !requestUrl.startsWith('/') || requestUrl.startsWith('//')
+        || requestUrl.length > 8_192 || pending.terminal || pending.exchanging) {
+        response.writeHead(400, secureHtmlHeaders()); response.end(failurePage()); return;
+      }
+      const url = new URL(requestUrl, pending.redirectUri);
+      if (['state', 'code', 'error', 'error_description'].some((key) => url.searchParams.getAll(key).length > 1)) {
+        response.writeHead(400, secureHtmlHeaders()); response.end(failurePage()); return;
+      }
       if (url.pathname !== '/') {
         response.writeHead(404, secureHtmlHeaders());
         response.end('Not found');
@@ -185,12 +220,14 @@ export class LocalOAuthCoordinator {
       const code = url.searchParams.get('code');
       const providerError = url.searchParams.get('error');
       const errorDescription = url.searchParams.get('error_description');
+      pending.exchanging = true;
       const result = await this.broker.completeStdio(bindingFor(principalId, pending), {
         ...(state === null ? {} : { state }),
         ...(code === null ? {} : { code }),
         ...(providerError === null ? {} : { error: providerError }),
         ...(errorDescription === null ? {} : { errorDescription }),
-      });
+      }, pending.controller.signal);
+      pending.controller.signal.throwIfAborted();
       response.writeHead(200, secureHtmlHeaders());
       response.end(successPage());
       await this.finishPending(
@@ -200,6 +237,7 @@ export class LocalOAuthCoordinator {
         false,
       );
     } catch (error) {
+      pending.exchanging = false;
       this.logger.warn('Google loopback callback failed.', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -226,6 +264,7 @@ export class LocalOAuthCoordinator {
       return;
     }
     pending.terminal = true;
+    if (outcome.status === 'rejected') pending.controller.abort(outcome.reason);
     if (this.#pending.get(principalId) === pending) {
       this.#pending.delete(principalId);
     }

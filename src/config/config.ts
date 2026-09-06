@@ -37,6 +37,7 @@ export interface AppConfig {
   oauthDynamicClientLimit: number;
   oauthDynamicClientMaxIdleDays: number;
   allowedHosts: string[];
+  allowedOrigins?: string[];
   encryptionKey?: string;
   logLevel: LogLevel;
 }
@@ -62,6 +63,7 @@ export interface RawConfig {
   oauthDynamicClientLimit?: string | number;
   oauthDynamicClientMaxIdleDays?: string | number;
   allowedHosts?: string[];
+  allowedOrigins?: string[];
   encryptionKey?: string;
   logLevel?: string;
 }
@@ -102,7 +104,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
 
   const allowedHosts = (raw.allowedHosts ?? parseCsv(process.env['MCP_GMAIL_ALLOWED_HOSTS']))
     .map(normalizeAllowedHostname);
-  // MCP host/origin guards are port-agnostic and expect hostnames, not URL hosts.
+  // Host aliases do not implicitly trust browser origins on other ports or schemes.
   const derivedAllowedHosts = publicBaseUrl === undefined ? [] : [publicBaseUrl.hostname];
   const encryptionKey = raw.encryptionKey ?? process.env['MCP_GMAIL_ENCRYPTION_KEY'];
   const oauthRateLimitPerMinute = parseBoundedInteger(
@@ -191,6 +193,8 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     oauthDynamicClientLimit,
     oauthDynamicClientMaxIdleDays,
     allowedHosts: [...new Set([...allowedHosts, ...derivedAllowedHosts])],
+    allowedOrigins: (raw.allowedOrigins ?? parseCsv(process.env['MCP_GMAIL_ALLOWED_ORIGINS']))
+      .map((origin) => normalizePublicBaseUrl(origin, allowInsecureHttp).origin),
     ...(encryptionKey === undefined ? {} : { encryptionKey }),
     logLevel: LogLevelSchema.parse(raw.logLevel ?? process.env['MCP_GMAIL_LOG_LEVEL'] ?? 'info'),
   };
@@ -203,7 +207,11 @@ function parseListenAddress(value: string): { host: string; port: number } {
   } catch (error) {
     throw new Error(`Invalid listen address: ${value}. Expected host:port.`, { cause: error });
   }
-  const port = Number(url.port);
+  const address = /^(\[[0-9a-fA-F:]+\]|[^:/\\\\?#@\s]+):(\d+)$/u.exec(value);
+  if (address === null || url.pathname !== '/' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Invalid listen address. Expected host:port without credentials or a path.');
+  }
+  const port = Number(address[2]);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error(`Invalid listen port in ${value}.`);
   }

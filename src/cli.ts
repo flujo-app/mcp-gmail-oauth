@@ -40,11 +40,14 @@ interface CliOptions {
   oauthDynamicClientLimit?: string;
   oauthDynamicClientMaxIdleDays?: string;
   allowedHost: string[];
+  allowedOrigin: string[];
   logLevel?: string;
 }
 
 interface RuntimeResources {
   store: SqliteStore;
+  googleBroker: GoogleOAuthBroker;
+  gmail: GmailClientFactory;
   coordinator?: LocalOAuthCoordinator;
   stdioHandle?: StdioServerHandle;
   httpServer?: Server;
@@ -91,6 +94,7 @@ async function main(): Promise<void> {
       ? {}
       : { oauthDynamicClientMaxIdleDays: values.oauthDynamicClientMaxIdleDays }),
     ...(values.allowedHost.length === 0 ? {} : { allowedHosts: values.allowedHost }),
+    ...(values.allowedOrigin.length === 0 ? {} : { allowedOrigins: values.allowedOrigin }),
     ...(values.logLevel === undefined ? {} : { logLevel: values.logLevel }),
   };
   const config = resolveConfig(raw);
@@ -102,11 +106,11 @@ async function main(): Promise<void> {
   }
   validateHostedSecrets(config);
   const key = await loadOrCreateEncryptionKey(config.databasePath, config.encryptionKey);
-  const store = new SqliteStore(config.databasePath, key);
   const googleClient = config.googleClientPath === undefined
     ? bundledGoogleDesktopClient()
     : await loadGoogleClientConfig(config.googleClientPath);
   validateGoogleClientForTransport(googleClient, config.transport, config.publicBaseUrl);
+  const store = new SqliteStore(config.databasePath, key);
   const googleBroker = new GoogleOAuthBroker(googleClient, store, logger);
   const gmail = new GmailClientFactory(googleClient, store, logger);
   const cleanupTimer = setInterval(() => {
@@ -124,7 +128,7 @@ async function main(): Promise<void> {
     }
   }, 60 * 60 * 1_000);
   cleanupTimer.unref();
-  const resources: RuntimeResources = { store, cleanupTimer };
+  const resources: RuntimeResources = { store, cleanupTimer, googleBroker, gmail };
 
   try {
     if (config.transport === 'stdio') {
@@ -143,6 +147,7 @@ async function main(): Promise<void> {
           requestStateKey: key,
         },
       }), {
+        legacy: 'serve',
         transport: new StdioOAuthMrtrTransport(new StdioServerTransport(
           process.stdin,
           process.stdout,
@@ -163,7 +168,7 @@ async function main(): Promise<void> {
         gmail,
         logger,
       });
-      resources.httpHandlerClose = result.handler.close;
+      resources.httpHandlerClose = result.close;
       resources.httpServer = await listen(result.app, config.listenHost, config.listenPort);
       logger.info('Gmail MCP server started.', {
         transport: 'http',
@@ -202,7 +207,8 @@ function createCommand(): Command {
     .option('--oauth-trusted-proxy-hops <count>', 'fixed number of trusted reverse-proxy hops')
     .option('--oauth-dynamic-client-limit <count>', 'maximum unverified dynamic OAuth clients')
     .option('--oauth-dynamic-client-max-idle-days <days>', 'days before an inactive dynamic client can be pruned')
-    .option('--allowed-host <hostname>', 'additional allowed Host/Origin hostname', collect, [])
+    .option('--allowed-host <hostname>', 'additional allowed Host hostname', collect, [])
+    .option('--allowed-origin <origin>', 'additional exact browser origin (scheme, hostname and port)', collect, [])
     .option('--log-level <level>', 'debug, info, warn, or error');
 }
 
@@ -275,18 +281,26 @@ function installShutdownHandlers(resources: RuntimeResources, logger: Logger): v
       process.exitCode = 1;
     }
   };
+  if (resources.stdioHandle !== undefined) {
+    process.stdin.once('end', () => void shutdown('stdin EOF'));
+    process.stdin.once('close', () => void shutdown('stdin closed'));
+    if (process.stdin.readableEnded) void shutdown('stdin EOF');
+  }
   process.once('SIGINT', () => void shutdown('SIGINT'));
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
 async function closeResources(resources: RuntimeResources): Promise<void> {
   clearInterval(resources.cleanupTimer);
+  resources.googleBroker.close();
+  resources.gmail.close();
   await resources.coordinator?.close();
   await resources.stdioHandle?.close();
   await resources.httpHandlerClose?.();
   if (resources.httpServer !== undefined) {
     await new Promise<void>((resolve, reject) => {
       resources.httpServer?.close((error) => error === undefined ? resolve() : reject(error));
+      resources.httpServer?.closeAllConnections();
     });
   }
   resources.store.close();

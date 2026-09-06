@@ -1,4 +1,4 @@
-import { hostHeaderValidation, originValidation } from '@modelcontextprotocol/express';
+import { hostHeaderValidation } from '@modelcontextprotocol/express';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { createMcpHandler, type McpHttpHandler } from '@modelcontextprotocol/server';
 import express, { type ErrorRequestHandler, type Express } from 'express';
@@ -30,6 +30,7 @@ export interface HttpAppResult {
   app: Express;
   handler: McpHttpHandler;
   urls: OAuthServerUrls;
+  close(): Promise<void>;
 }
 
 export function createHttpApp(options: CreateHttpAppOptions): HttpAppResult {
@@ -37,7 +38,15 @@ export function createHttpApp(options: CreateHttpAppOptions): HttpAppResult {
   const app = express();
   app.disable('x-powered-by');
   app.use(hostHeaderValidation(config.allowedHosts));
-  app.use(originValidation(config.allowedHosts));
+  const origins = new Set([config.publicBaseUrl.origin, ...(config.allowedOrigins ?? [])]);
+  app.use((request, response, next) => {
+    const origin = request.headers.origin;
+    if (origin !== undefined && !origins.has(origin)) {
+      response.set('Cache-Control', 'no-store').status(403).json({ error: 'invalid_origin' });
+      return;
+    }
+    next();
+  });
   app.use((_request, response, next) => {
     response.set('X-Content-Type-Options', 'nosniff');
     response.set('Referrer-Policy', 'no-referrer');
@@ -114,7 +123,7 @@ export function createHttpApp(options: CreateHttpAppOptions): HttpAppResult {
   };
   app.use(errorHandler);
 
-  return { app, handler, urls: oauth.urls };
+  return { app, handler, urls: oauth.urls, close: async () => { oauth.close(); await handler.close(); } };
 }
 
 function isBodyTooLarge(error: unknown): boolean {

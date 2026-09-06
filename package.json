@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.19.0"
   },
   "bin": {
     "mcp-gmail-oauth": "./dist/cli.js"
@@ -23,7 +23,8 @@
     "SECURITY.md",
     "STDIO-OAUTH-EXTENSION.md",
     ".env.example",
-    "LICENSE"
+    "LICENSE",
+    "MAINTENANCE-2026.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -32,17 +33,21 @@
     "start": "node dist/cli.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run check && npm test && npm run build"
+    "prepublishOnly": "npm run check && npm test && npm run build",
+    "prepack": "npm run build",
+    "test:wire": "node scripts/wire-smoke.mjs",
+    "test:package": "node scripts/artifact-smoke.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/express": "2.0.0",
     "@modelcontextprotocol/node": "2.0.0",
     "@modelcontextprotocol/server": "2.0.0",
-    "better-sqlite3": "12.4.1",
+    "better-sqlite3": "13.0.3",
     "commander": "^15.0.0",
     "express": "^5.2.1",
     "google-auth-library": "^11.0.0",
     "googleapis": "^173.0.0",
+    "ipaddr.js": "2.5.0",
     "jose": "^6.2.7",
     "nodemailer": "^9.0.3",
     "zod": "^4.4.3"
@@ -50,7 +55,7 @@
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.1.2",
+    "@types/node": "22.20.1",
     "@types/nodemailer": "^8.0.1",
     "tsx": "^4.23.4",
     "typescript": "^7.0.2",

@@ -8,22 +8,43 @@ import type { GmailConnection, GoogleTokens } from '../storage/types.js';
 import type { Logger } from '../util/logger.js';
 import { GmailService } from './service.js';
 import { GmailServiceError } from './types.js';
+import { abortable, providerBoundary } from '../util/provider-boundary.js';
 
-export type GmailApiFactory = (auth: InstanceType<typeof google.auth.OAuth2>) => gmail_v1.Gmail;
+export type GmailApiFactory = (auth: InstanceType<typeof google.auth.OAuth2>, signal?: AbortSignal) => gmail_v1.Gmail;
 
 /**
  * Creates an account-scoped Gmail service from the encrypted connection in the shared store.
  * It never accepts provider credentials from an MCP request.
  */
 export class GmailClientFactory {
+  readonly #shutdown = new AbortController();
+  #active = 0;
+  public close(): void { this.#shutdown.abort(new Error('Gmail service closed.')); }
+  public async run<T>(principalId: string, parent: AbortSignal, operation: (gmail: GmailService) => Promise<T>): Promise<T> {
+    if (this.#active >= 16) throw new GmailServiceError('rate_limited', 'Too many concurrent Gmail operations.');
+    const signal = AbortSignal.any([parent, this.#shutdown.signal, AbortSignal.timeout(60_000)]);
+    signal.throwIfAborted();
+    this.#active++;
+    try { return await abortable(operation(this.create(principalId, signal)), signal); }
+    catch (error) {
+      if (signal.aborted) {
+        const timeout = signal.reason instanceof Error && signal.reason.name === 'TimeoutError';
+        throw new GmailServiceError(timeout ? 'deadline_exceeded' : 'cancelled',
+          timeout ? 'The Gmail operation exceeded its deadline.' : 'The Gmail operation was cancelled.');
+      }
+      throw error;
+    } finally { this.#active--; }
+  }
   public constructor(
     private readonly clientConfig: GoogleClientConfig,
     private readonly store: SqliteStore,
     private readonly logger: Logger,
-    private readonly gmailApiFactory: GmailApiFactory = (auth) => google.gmail({ version: 'v1', auth }),
+    private readonly gmailApiFactory: GmailApiFactory = (auth, signal) => google.gmail({ version: 'v1', auth, timeout: 30_000, retry: false, maxContentLength: 32 * 1024 * 1024, ...(signal === undefined ? {} : { signal }) }),
   ) {}
 
-  public create(principalId: string): GmailService {
+  public create(principalId: string, parentSignal?: AbortSignal): GmailService {
+    const signal = AbortSignal.any([this.#shutdown.signal, ...(parentSignal === undefined ? [] : [parentSignal])]);
+    signal.throwIfAborted();
     const connection = this.store.getGmailConnection(principalId);
     this.assertUsableConnection(connection);
 
@@ -33,10 +54,13 @@ export class GmailClientFactory {
         ? { clientAuthentication: ClientAuthentication.None }
         : { clientSecret: this.clientConfig.clientSecret }),
     });
+    oauth.transporter.interceptors.request.add(providerBoundary(signal));
     oauth.setCredentials(toGoogleCredentials(connection.tokens));
     oauth.on('tokens', (tokens) => {
+      if (signal.aborted) return;
       try {
         this.store.mergeGmailTokensIfCurrent({
+          connectionId: connection.connectionId,
           principalId: connection.principalId,
           googleClientId: connection.googleClientId,
           googleSubject: connection.googleSubject,
@@ -45,15 +69,16 @@ export class GmailClientFactory {
       } catch {
         // A refresh token remains usable in memory. Do not leak credential details in logs.
         this.logger.error('Unable to persist refreshed Google credentials.', {
+          connectionId: connection.connectionId,
           principalId: connection.principalId,
         });
       }
     });
 
-    const gmail = this.gmailApiFactory(oauth);
+    const gmail = this.gmailApiFactory(oauth, signal);
     return new GmailService(gmail, connection.email, this.logger, () => {
       this.invalidateConnection(connection);
-    });
+    }, signal);
   }
 
   private assertUsableConnection(

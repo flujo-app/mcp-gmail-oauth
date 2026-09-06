@@ -18,6 +18,7 @@ import type {
 } from '../storage/types.js';
 import { pkceChallenge, randomToken } from '../util/crypto.js';
 import type { Logger } from '../util/logger.js';
+import { abortable, providerBoundary } from '../util/provider-boundary.js';
 
 export const GOOGLE_OPENID_ISSUER = 'https://accounts.google.com';
 export const GMAIL_MODIFY_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
@@ -74,6 +75,8 @@ export class GoogleAuthorizationError extends Error {
 }
 
 export class GoogleOAuthBroker {
+  readonly #shutdown = new AbortController();
+  public close(): void { this.#shutdown.abort(new Error('Google OAuth broker closed.')); }
   public constructor(
     private readonly client: GoogleClientConfig,
     private readonly store: SqliteStore,
@@ -104,10 +107,12 @@ export class GoogleOAuthBroker {
   public completeRemote(
     expectedRedirectUri: string,
     input: GoogleAuthorizationCallback,
+    signal?: AbortSignal,
   ): Promise<GoogleAuthorizationResult> {
     return this.completeWithConsumer(
       input,
       (state) => this.store.consumeRemoteGoogleOAuthAttempt(state, expectedRedirectUri),
+      signal,
     );
   }
 
@@ -115,10 +120,12 @@ export class GoogleOAuthBroker {
   public completeStdio(
     binding: StdioGoogleOAuthAttemptBinding,
     input: GoogleAuthorizationCallback,
+    signal?: AbortSignal,
   ): Promise<GoogleAuthorizationResult> {
     return this.completeWithConsumer(
       input,
       (state) => this.store.consumeBoundGoogleOAuthAttempt(state, stdioBinding(binding)),
+      signal,
     );
   }
 
@@ -130,7 +137,10 @@ export class GoogleOAuthBroker {
   private async completeWithConsumer(
     input: GoogleAuthorizationCallback,
     consumeAttempt: (state: string) => GoogleOAuthAttempt | undefined,
+    parentSignal?: AbortSignal,
   ): Promise<GoogleAuthorizationResult> {
+    const signal = AbortSignal.any([this.#shutdown.signal, AbortSignal.timeout(60_000), ...(parentSignal === undefined ? [] : [parentSignal])]);
+    signal.throwIfAborted();
     if (input.state === undefined || input.state === '') {
       throw new GoogleAuthorizationError('invalid_callback', 'The Google callback did not contain state.');
     }
@@ -158,13 +168,14 @@ export class GoogleOAuthBroker {
       }
 
       const oauth = this.createClient(attempt.redirectUri);
+      oauth.transporter.interceptors.request.add(providerBoundary(signal));
       let credentials: Credentials;
       try {
-        const tokenResponse = await oauth.getToken({
+        const tokenResponse = await abortable(oauth.getToken({
           code: input.code,
           codeVerifier: attempt.codeVerifier,
           redirect_uri: attempt.redirectUri,
-        });
+        }), signal);
         credentials = tokenResponse.tokens;
       } catch (error) {
         throw new GoogleAuthorizationError(
@@ -183,10 +194,10 @@ export class GoogleOAuthBroker {
       }
       let payload: TokenPayload | undefined;
       try {
-        const ticket = await (oauth.verifyIdToken({
+        const ticket = await abortable((oauth.verifyIdToken({
           idToken: credentials.id_token,
           audience: this.client.clientId,
-        }) as Promise<LoginTicket>);
+        }) as Promise<LoginTicket>), signal);
         payload = ticket.getPayload();
       } catch (error) {
         throw new GoogleAuthorizationError(
@@ -219,6 +230,7 @@ export class GoogleOAuthBroker {
         );
       }
 
+      signal.throwIfAborted();
       const principal = this.resolvePrincipal(attempt, payload.sub, payload.email);
       const existing = this.store.getGmailConnection(principal.id);
       const refreshToken = credentials.refresh_token
@@ -280,6 +292,7 @@ export class GoogleOAuthBroker {
     authorizationRequestId?: string;
     redirectUri: string;
   }): GoogleAuthorizationStart {
+    this.#shutdown.signal.throwIfAborted();
     const state = randomToken(32);
     const codeVerifier = randomToken(64);
     const nonce = randomToken(32);

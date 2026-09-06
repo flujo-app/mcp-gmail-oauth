@@ -33,7 +33,7 @@ describe('SqliteStore', () => {
   it('merges refresh events only into the same current Google identity', () => {
     const store = createStore();
     const principal = store.ensureLocalPrincipal('default');
-    store.saveGmailConnection({
+    const original = store.saveGmailConnection({
       principalId: principal.id,
       googleClientId: 'desktop-client',
       googleSubject: 'account-a',
@@ -46,6 +46,7 @@ describe('SqliteStore', () => {
       principalId: principal.id,
       googleClientId: 'desktop-client',
       googleSubject: 'account-a',
+      connectionId: original.connectionId,
       tokens: { accessToken: 'access-a2', expiryDate: 1234 },
     })).toBe(true);
     expect(store.getGmailConnection(principal.id)?.tokens).toEqual({
@@ -66,6 +67,7 @@ describe('SqliteStore', () => {
       principalId: principal.id,
       googleClientId: 'desktop-client',
       googleSubject: 'account-a',
+      connectionId: original.connectionId,
       tokens: { accessToken: 'stale-access-a' },
     })).toBe(false);
     expect(store.getGmailConnection(principal.id)).toMatchObject({

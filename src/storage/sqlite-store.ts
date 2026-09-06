@@ -36,6 +36,7 @@ interface PrincipalRow {
 }
 
 interface GmailConnectionRow {
+  connection_id: string;
   principal_id: string;
   google_client_id: string;
   google_subject: string;
@@ -66,6 +67,7 @@ interface OAuthClientRow {
   response_types_json: string;
   token_endpoint_auth_method: 'none';
   registration_source: 'dynamic';
+  registration_method: 'dcr' | 'cimd';
   trust_level: 'unverified';
   last_used_at: number;
   created_at: number;
@@ -229,9 +231,10 @@ export class SqliteStore {
     this.#database.prepare(`
       INSERT INTO gmail_connections (
         principal_id, google_client_id, google_subject, email, scopes_json,
-        encrypted_tokens, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        encrypted_tokens, created_at, updated_at, connection_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(principal_id) DO UPDATE SET
+        connection_id = excluded.connection_id,
         google_client_id = excluded.google_client_id,
         google_subject = excluded.google_subject,
         email = excluded.email,
@@ -251,6 +254,7 @@ export class SqliteStore {
       encryptedTokens,
       now,
       now,
+      randomUUID(),
     );
     const saved = this.getGmailConnection(input.principalId);
     if (saved === undefined) {
@@ -267,6 +271,7 @@ export class SqliteStore {
       return undefined;
     }
     return {
+      connectionId: row.connection_id,
       principalId: row.principal_id,
       googleClientId: row.google_client_id,
       googleSubject: row.google_subject,
@@ -288,6 +293,7 @@ export class SqliteStore {
    * account connection.
    */
   public mergeGmailTokensIfCurrent(input: {
+    connectionId: string;
     principalId: string;
     googleClientId: string;
     googleSubject: string;
@@ -296,11 +302,12 @@ export class SqliteStore {
     const merge = this.#database.transaction((): boolean => {
       const row = this.#database.prepare(`
         SELECT * FROM gmail_connections
-        WHERE principal_id = ? AND google_client_id = ? AND google_subject = ?
+        WHERE principal_id = ? AND google_client_id = ? AND google_subject = ? AND connection_id = ?
       `).get(
         input.principalId,
         input.googleClientId,
         input.googleSubject,
+        input.connectionId,
       ) as GmailConnectionRow | undefined;
       if (row === undefined) {
         return false;
@@ -313,14 +320,15 @@ export class SqliteStore {
       const tokens = mergeGoogleTokens(current, input.tokens);
       const result = this.#database.prepare(`
         UPDATE gmail_connections
-        SET encrypted_tokens = ?, updated_at = ?
-        WHERE principal_id = ? AND google_client_id = ? AND google_subject = ?
+        SET encrypted_tokens = ?, updated_at = MAX(updated_at + 1, ?)
+        WHERE principal_id = ? AND google_client_id = ? AND google_subject = ? AND connection_id = ?
       `).run(
         this.#cipher.encrypt(tokens, gmailTokenAad(input.principalId)),
         Date.now(),
         input.principalId,
         input.googleClientId,
         input.googleSubject,
+        input.connectionId,
       );
       return result.changes === 1;
     });
@@ -516,8 +524,8 @@ export class SqliteStore {
       INSERT INTO oauth_clients (
         client_id, client_name, client_uri, redirect_uris_json, grant_types_json,
         response_types_json, token_endpoint_auth_method, registration_source,
-        trust_level, last_used_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        trust_level, last_used_at, created_at, registration_method
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       client.clientId,
       client.clientName ?? null,
@@ -530,6 +538,7 @@ export class SqliteStore {
       client.trustLevel,
       client.lastUsedAt,
       client.createdAt,
+      client.registrationMethod ?? 'dcr',
     );
   }
 
@@ -558,6 +567,25 @@ export class SqliteStore {
     return register();
   }
 
+  /** Refresh CIMD metadata in place: never delete a client or cascade away its grants. */
+  public saveCimdOAuthClient(client: OAuthClient, options: DynamicOAuthClientRegistrationOptions): boolean {
+    return this.#database.transaction(() => {
+      const existing = this.getOAuthClient(client.clientId);
+      if (existing === undefined) {
+        return this.registerDynamicOAuthClient({ ...client, registrationMethod: 'cimd' }, options);
+      }
+      if (existing.registrationMethod !== 'cimd') return false;
+      this.#database.prepare(`
+        UPDATE oauth_clients SET client_name = ?, client_uri = ?, redirect_uris_json = ?,
+          grant_types_json = ?, response_types_json = ?, last_used_at = MAX(last_used_at, ?)
+        WHERE client_id = ? AND registration_method = 'cimd'
+      `).run(client.clientName ?? null, client.clientUri ?? null,
+        JSON.stringify(client.redirectUris), JSON.stringify(client.grantTypes),
+        JSON.stringify(client.responseTypes), client.lastUsedAt, client.clientId);
+      return true;
+    })();
+  }
+
   public getOAuthClient(clientId: string): OAuthClient | undefined {
     const row = this.#database.prepare('SELECT * FROM oauth_clients WHERE client_id = ?')
       .get(clientId) as OAuthClientRow | undefined;
@@ -573,6 +601,7 @@ export class SqliteStore {
       responseTypes: parseStringArray(row.response_types_json),
       tokenEndpointAuthMethod: row.token_endpoint_auth_method,
       registrationSource: row.registration_source,
+      registrationMethod: row.registration_method,
       trustLevel: row.trust_level,
       lastUsedAt: row.last_used_at,
       createdAt: row.created_at,

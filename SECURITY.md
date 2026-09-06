@@ -69,7 +69,7 @@ These controls implement the MCP OAuth authorization-code profile used by this s
 
 - Public URLs are derived only from configured `MCP_GMAIL_PUBLIC_BASE_URL`, not `Host` or forwarded headers.
 - The public base URL must be an origin and must be HTTPS by default. Loopback HTTP requires the explicit dangerous-development flag.
-- Host and Origin validation use explicit allowed hostnames.
+- Host validation uses explicit allowed hostnames. Browser Origin is matched against the exact public origin and any explicit extra origins; scheme and port differences are rejected.
 - MCP JSON bodies are limited to 32 MiB; OAuth JSON/forms have smaller limits.
 - Structured logs use stderr and redact values under common credential-bearing keys.
 
@@ -77,14 +77,14 @@ These controls implement the MCP OAuth authorization-code profile used by this s
 
 Dynamic client registration is intentionally open for MCP interoperability. It is not client identity verification.
 
-The server validates DCR metadata syntax and permits only absolute HTTPS redirects or loopback HTTP redirects. It does not fetch or verify the claimed website, attest the client binary, prove ownership of the callback domain, apply an operator allowlist, or implement Client ID Metadata Documents. Every registration is persisted as:
+The server validates DCR metadata syntax and permits only absolute HTTPS redirects or loopback HTTP redirects. It does not fetch or verify the claimed website, attest the client binary, prove ownership of the callback domain, apply an operator allowlist, or attest CIMD client software. CIMD validates the HTTPS document and exact URL client ID, with public DNS pinning, TLS, cancellation, no redirects/ambient credentials, 32 KiB bodies, eight concurrent fetches and 128 cache entries. DCR and CIMD share the storage cap. Each registration remains unverified; an additional `registration_method` column records `dcr` or `cimd`. Every registration is persisted as:
 
 ```text
 registration_source = dynamic
 trust_level = unverified
 ```
 
-The authorization page prominently says “Unverified dynamically registered client” and displays the client-supplied name, client ID, claimed website origin when present, exact redirect URI, and scope. A user must inspect that destination before continuing to Google.
+The authorization page prominently says “Unverified OAuth client” and displays the client-supplied name, client ID, claimed website origin when present, exact redirect URI, and scope. A user must inspect that destination before continuing to Google.
 
 A syntactically valid HTTPS callback may still be controlled by an attacker. Treat client metadata as attacker-supplied display data even though it is HTML-escaped. Do not tell users that DCR registration means a client is approved or trusted.
 
@@ -217,7 +217,7 @@ Never send the production database, key, Google client JSON, or raw logs contain
 ## Known security/operational gaps
 
 - Rate limiting is fixed-window and process-local; there is no distributed limiter, bot defense, or client admission policy.
-- DCR clients are unverified; no attestation, CIMD, operator approval, or allowlist.
+- DCR/CIMD clients are unverified; no software attestation, operator approval or allowlist.
 - One logical tenant; no organization isolation or user/domain admission policy.
 - Single-process SQLite only; no horizontal scaling or HA.
 - No built-in TLS server; production depends on a correct reverse proxy.
@@ -226,4 +226,11 @@ Never send the production database, key, Google client JSON, or raw logs contain
 - No malware scanning, DLP, or semantic prompt-injection defense.
 - No dedicated audit-log subsystem; operational logs can contain principal IDs and email addresses.
 - No automated encryption-key rotation.
-- `npm audit` currently reports two moderate findings through `@modelcontextprotocol/node` → `@hono/node-server <2.0.5` for [GHSA-frvp-7c67-39w9](https://github.com/advisories/GHSA-frvp-7c67-39w9), with no fix available. This server does not mount Hono `serve-static`, the vulnerable sink, but the vulnerable dependency remains installed and must be tracked as residual risk.
+
+## 2026 runtime and lifecycle limits
+
+Google network requests have a 30-second timeout and no automatic retry. MCP Gmail operations have a 60-second overall deadline, respect cancellation and share a 16-operation cap. A retry after a send timeout must be a deliberate caller decision: a remote provider may have accepted an operation before the connection failed.
+
+A new Google connection receives an immutable generation ID. Refresh events from an older generation cannot overwrite a reconnected grant, even for the same Google subject. Cancellation or broker shutdown prevents late code exchanges from persisting credentials. Loopback callbacks require GET, exact Host, no Origin and unique parameters. Concurrent starts share one listener, and EOF/shutdown closes all pending listeners. The stdio adapter permits at most 128 outstanding unique request IDs of at most 256 characters.
+
+The current production dependency audit is clean. This is time-specific evidence, not a future guarantee. See [MAINTENANCE-2026.md](./MAINTENANCE-2026.md) for reproducible gates and the explicitly unperformed live Google acceptance checks.
