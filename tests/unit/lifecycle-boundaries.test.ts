@@ -92,6 +92,7 @@ it('bounds active Gmail operations and releases cancellation slots',async()=>{
  controllers.forEach(c=>c.abort());await Promise.all(pending);
  expect(await factory.run('fixture',new AbortController().signal,async()=>true)).toBe(true);
 });
+// This fixture performs durable native SQLite schema writes; Windows disks can exceed Vitest's 5-second default.
 it('migrates a v3 database without losing existing clients, tokens or relationships',()=>{
  const directory=mkdtempSync(path.join(tmpdir(),'gmail-migration-'));cleanup.push(()=>rmSync(directory,{recursive:true,force:true}));
  const file=path.join(directory,'old.sqlite');const db=new Database(file);
@@ -107,4 +108,4 @@ it('migrates a v3 database without losing existing clients, tokens or relationsh
   expect(migrated.prepare("SELECT registration_method FROM oauth_clients WHERE client_id='c'").get()).toEqual({registration_method:'dcr'});
   expect(migrated.pragma('foreign_key_check')).toEqual([]);
  }finally{migrated.close();}
-});
+}, 20_000);
