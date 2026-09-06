@@ -34,6 +34,7 @@ In HTTP mode, the server publishes protected-resource and authorization-server m
 ## Requirements
 
 - Node.js 22.19 or newer (CI covers Node 22 and 24)
+- npm 11.19.1 or newer (install with npm install --global npm@11.19.1), including on Node 22. Its bundled npm 10 can incorrectly rebuild SQLite on Windows; the supported installer uses SQLite's shipped N-API binaries.
 
 Local stdio installs use the bundled FLUJO Desktop OAuth identity and do not need
 a Google client file. Self-hosted OAuth projects and HTTP/remote deployments have

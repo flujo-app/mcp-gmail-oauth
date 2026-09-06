@@ -26,6 +26,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # npm 10 can rebuild SQLite despite its bundled N-API prebuilds on Windows.
+      - run: npm install --global npm@11.19.1
       - run: npm ci
       - run: npm run check
       - run: npm test

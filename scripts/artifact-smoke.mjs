@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, writeFile, access, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { exerciseCli, exerciseHttp } from './wire-smoke.mjs';
+import { exerciseCli } from './wire-smoke.mjs';
 
 const npmCli = process.env.npm_execpath;
 assert.ok(npmCli, 'Run this gate with npm run test:package.');
@@ -28,7 +28,11 @@ try {
   for (const dev of ['typescript','vitest','tsx']) await assert.rejects(access(path.join(temporary, 'node_modules', dev)));
   assert.match(npm(['exec', '--offline', '--', 'mcp-gmail-oauth', '--help'], temporary), /Gmail MCP server/);
   await exerciseCli(path.join(installed, manifest.bin['mcp-gmail-oauth']), temporary);
-  await exerciseHttp(path.join(installed, 'dist/index.js'));
+  // Windows cannot unload a native .node DLL from this process before cleanup.
+  const http = spawnSync(process.execPath, [path.join(root, 'scripts/wire-smoke.mjs'), '--http-only', path.join(installed, 'dist/index.js')],
+    { cwd: temporary, encoding: 'utf8', timeout: 60_000, maxBuffer: 4 * 1024 * 1024, env: process.env });
+  assert.equal(http.status, 0, 'Installed HTTP process failed: ' + (http.error?.message ?? http.stderr));
+  process.stdout.write(http.stdout);
   const audit = JSON.parse(npm(['audit', '--omit=dev', '--json'], temporary));
   assert.equal(audit.metadata.vulnerabilities.total, 0);
   console.log('Installed production-only tarball passed; ' + packed.size + ' compressed bytes; native SQLite, both transports/eras, pending OAuth EOF and audit 0.');

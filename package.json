@@ -5,7 +5,8 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.19.0",
+    "npm": ">=11.19.1"
   },
   "bin": {
     "mcp-gmail-oauth": "./dist/cli.js"

@@ -42,3 +42,5 @@ This is evidence for the current September 2026 implementation, not a guarantee 
 - [MCP security considerations](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)
 - [Google Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
 - [Google OAuth 2.0](https://developers.google.com/identity/protocols/oauth2)
+
+Windows package verification uses npm 11.19.1 on both Node 22 and 24. The older npm bundled with Node 22 attempted an unnecessary SQLite rebuild and failed Visual Studio detection; npm 11 is the declared installer requirement. Installed HTTP verification runs in a child process so its native SQLite library is unloaded before removing the temporary consumer on Windows.

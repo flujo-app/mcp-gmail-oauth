@@ -152,6 +152,11 @@ export async function exerciseHttp(entry) {
   } finally { broker.close(); gmail.close(); server.closeAllConnections(); await new Promise(resolve => server.close(() => resolve())); await result.close(); store.close(); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  await exerciseCli(path.resolve('dist/cli.js'));
-  await exerciseHttp(path.resolve('dist/index.js'));
+  if (process.argv[2] === '--http-only') {
+    assert.ok(process.argv[3], 'An installed HTTP entry point is required.');
+    await exerciseHttp(path.resolve(process.argv[3]));
+  } else {
+    await exerciseCli(path.resolve('dist/cli.js'));
+    await exerciseHttp(path.resolve('dist/index.js'));
+  }
 }
