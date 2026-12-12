@@ -40,24 +40,22 @@
     "test:package": "node scripts/artifact-smoke.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/express": "2.0.0",
-    "@modelcontextprotocol/node": "2.0.0",
-    "@modelcontextprotocol/server": "2.0.0",
+    "@modelcontextprotocol/express": "2.0.2",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.5.0",
     "better-sqlite3": "13.0.3",
     "commander": "^15.0.0",
     "express": "^5.2.1",
     "google-auth-library": "^11.0.0",
-    "googleapis": "^173.0.0",
+    "googleapis": "^191.0.0",
     "ipaddr.js": "2.5.0",
     "jose": "^6.2.7",
-    "nodemailer": "^9.0.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.6",
     "@types/node": "22.20.1",
-    "@types/nodemailer": "^8.0.1",
     "tsx": "^4.23.4",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"
