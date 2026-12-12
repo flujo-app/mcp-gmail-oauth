@@ -270,8 +270,9 @@ async function run<T>(
   operation: (gmail: GmailService) => Promise<T>,
 ): Promise<CallToolResult> {
   try {
-    const value = await operation(options.gmail.create(options.principalId));
+    const value = await options.gmail.run(options.principalId, context.mcpReq.signal, operation);
     return {
+      ttlMs: 0, cacheScope: 'private',
       content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       structuredContent: { result: value },
     };
@@ -286,6 +287,7 @@ async function run<T>(
       }
       const body = { error: { code: error.code, message: error.message } };
       return {
+        ttlMs: 0, cacheScope: 'private',
         isError: true,
         content: [{ type: 'text', text: JSON.stringify(body) }],
         structuredContent: body,
@@ -303,6 +305,7 @@ async function run<T>(
       },
     };
     return {
+      ttlMs: 0, cacheScope: 'private',
       isError: true,
       content: [{ type: 'text', text: JSON.stringify(body) }],
       structuredContent: body,

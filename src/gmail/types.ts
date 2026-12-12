@@ -97,6 +97,8 @@ export interface GmailDownloadedAttachment {
 }
 
 export type GmailServiceErrorCode =
+  | 'cancelled'
+  | 'deadline_exceeded'
   | 'authorization_required'
   | 'invalid_input'
   | 'not_found'

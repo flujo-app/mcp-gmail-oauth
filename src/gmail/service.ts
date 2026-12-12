@@ -93,6 +93,7 @@ export class GmailService {
     private readonly accountEmail: string,
     private readonly logger: Logger,
     private readonly onAuthorizationInvalid?: () => void,
+    private readonly signal?: AbortSignal,
   ) {}
 
   public async search(input: SearchMessagesInput): Promise<GmailSearchResult> {
@@ -586,6 +587,7 @@ export class GmailService {
 
   private async execute<T>(operation: string, action: () => Promise<T>): Promise<T> {
     try {
+      this.signal?.throwIfAborted();
       return await action();
     } catch (error) {
       if (error instanceof GmailServiceError) {

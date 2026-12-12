@@ -141,4 +141,10 @@ export const MIGRATIONS: readonly string[] = [
     CREATE INDEX oauth_access_tokens_refresh_family_idx
       ON oauth_access_tokens (refresh_family_id);
   `,
+  `
+    ALTER TABLE gmail_connections ADD COLUMN connection_id TEXT NOT NULL DEFAULT '';
+    UPDATE gmail_connections SET connection_id = lower(hex(randomblob(16)));
+    ALTER TABLE oauth_clients ADD COLUMN registration_method TEXT NOT NULL DEFAULT 'dcr'
+      CHECK (registration_method IN ('dcr', 'cimd'));
+  `,
 ];

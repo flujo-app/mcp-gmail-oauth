@@ -113,3 +113,13 @@ describe('resolveConfig', () => {
     }).oauthTrustedProxyHops).toBe(0);
   });
 });
+
+it('accepts explicit port 80 and exact browser origin configuration', () => {
+  const config = resolveConfig({transport:'http',googleClientPath:'unused',listen:'127.0.0.1:80',
+    allowInsecureHttp:true,allowedOrigins:['https://Client.Example:443']});
+  expect(config.listenPort).toBe(80);
+  expect(config.allowedOrigins).toEqual(['https://client.example']);
+});
+it.each(['user@localhost:3000','localhost:3000/path','localhost:3000?query','localhost:3000#fragment'])('rejects malformed listener %s', listen => {
+  expect(() => resolveConfig({transport:'stdio',listen})).toThrow();
+});

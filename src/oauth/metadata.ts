@@ -35,6 +35,7 @@ export interface AuthorizationServerMetadata {
   code_challenge_methods_supported: ['S256'];
   scopes_supported: string[];
   authorization_response_iss_parameter_supported: true;
+  client_id_metadata_document_supported: true;
 }
 
 /**
@@ -98,6 +99,7 @@ export function createAuthorizationServerMetadata(
     code_challenge_methods_supported: ['S256'],
     scopes_supported: [...scopes],
     authorization_response_iss_parameter_supported: true,
+    client_id_metadata_document_supported: true,
   };
 }
 

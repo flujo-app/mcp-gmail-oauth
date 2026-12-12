@@ -147,3 +147,10 @@ describe('Gmail MIME support', () => {
     expect(() => decodeGmailData('%%%not-base64url%%%', MAX_ATTACHMENT_BYTES)).toThrow(MimeMessageError);
   });
 });
+
+it.each(['from','to','cc','bcc','replyTo','subject','inReplyTo','references'])('rejects raw CRLF in MIME %s before encoding', field => {
+  const input = {from:'sender@example.test',to:['recipient@example.test'],subject:'Fixture',text:'Fixture body'};
+  const injected = 'victim@example.test\r\nBcc: attacker@example.test';
+  const value = ['to','cc','bcc'].includes(field) ? [injected] : injected;
+  expect(() => buildMimeMessage({...input,[field]:value})).toThrow(MimeMessageError);
+});

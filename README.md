@@ -25,7 +25,7 @@ There are two different authorization relationships. Google credentials are neve
 | Mode | MCP client → this server | This server → Google |
 |---|---|---|
 | `stdio` | Local process/stdio trust; no transport bearer token | Experimental negotiated stdio authorization extension, Google Desktop OAuth client, PKCE, ephemeral loopback callback |
-| `http` / `remote` | MCP OAuth authorization code flow, S256 PKCE, resource binding, DCR, rotating refresh tokens | Google Web OAuth client, PKCE, fixed callback (HTTPS except explicitly enabled loopback development HTTP) |
+| `http` / `remote` | MCP OAuth authorization code flow, S256 PKCE, resource binding, CIMD/DCR, rotating refresh tokens | Google Web OAuth client, PKCE, fixed callback (HTTPS except explicitly enabled loopback development HTTP) |
 
 In stdio mode, authorization is exposed through the negotiated `co.com.flujo/mcp-stdio-oauth` control-plane methods, not `tools/list`. See [STDIO-OAUTH-EXTENSION.md](./STDIO-OAUTH-EXTENSION.md).
 
@@ -33,7 +33,8 @@ In HTTP mode, the server publishes protected-resource and authorization-server m
 
 ## Requirements
 
-- Node.js 22.13 or newer
+- Node.js 22.19 or newer (CI covers Node 22 and 24)
+- npm 11.19.1 or newer (install with npm install --global npm@11.19.1), including on Node 22. Its bundled npm 10 can incorrectly rebuild SQLite on Windows; the supported installer uses SQLite's shipped N-API binaries.
 
 Local stdio installs use the bundled FLUJO Desktop OAuth identity and do not need
 a Google client file. Self-hosted OAuth projects and HTTP/remote deployments have
@@ -201,13 +202,19 @@ For `https://gmail-mcp.example.com`, the server publishes:
 
 The only MCP scope is `mcp`. The implementation supports public clients (`token_endpoint_auth_method=none`), authorization code plus S256 PKCE, optional refresh-token grants, exact redirect matching, RFC 8707-style `resource` binding, transaction-atomic code redemption and refresh issuance, refresh-token rotation, family revocation that cascades to linked live access tokens, and bearer access on `/mcp`.
 
+### Client ID Metadata Documents (CIMD)
+
+The authorization-server metadata advertises `client_id_metadata_document_supported: true`. An HTTPS URL client ID with a nonempty path is resolved as a client metadata document. Its `client_id` must equal the original URL exactly, and `client_name` and safe `redirect_uris` are required. This server supports public clients with `token_endpoint_auth_method: none`; private-key JWT clients are not supported.
+
+CIMD downloads validate public DNS addresses and TLS, pin the vetted address, reject redirects and compressed/non-JSON responses, and enforce a five-second deadline and 32 KiB response limit. Metadata is cached according to Cache-Control for at most five minutes. DCR remains available for compatibility; both registration methods share the unverified-client storage cap. HTTPS metadata does not attest the client software or make its requested callback trustworthy. Consent still displays the exact destination.
+
 ### Important DCR trust warning
 
 DCR registration is open and does not verify a client’s claimed name or website. Every dynamically registered client is stored with trust level `unverified`, and the consent page labels it that way while showing the exact client ID, claimed website origin, redirect URI, and requested scope.
 
 Registration means “syntactically accepted,” not “trusted.” Users must inspect the exact callback before approving. The server applies bounded, process-local request/concurrency limits and a separate DCR limit. By default, DCR is limited to 10 registrations per IP and 100 total per hour, with at most 1,000 unverified dynamic clients stored. Inactive clients become eligible for pruning after 30 days, but a client with a live authorization request, code, access token, or refresh token is retained.
 
-These controls protect one process; they are not a distributed edge defense. Public operators should retain proxy-level rate/connection limits and abuse monitoring, and may need an admission policy or allowlist before treating this as an unrestricted public service. Client ID Metadata Documents, attestation, administrative approval, and a DCR client-management UI are not implemented.
+These controls protect one process; they are not a distributed edge defense. Public operators should retain proxy-level rate/connection limits and abuse monitoring, and may need an admission policy or allowlist before treating this as an unrestricted public service. CIMD is supported. Attestation, administrative approval, and a client-management UI are not implemented.
 
 Without an external admission layer, any network user who can reach the service can register a client and attempt to connect a Google account permitted by the Google project’s consent-screen policy. This release has no server-side user/domain allowlist.
 
@@ -262,6 +269,7 @@ CLI options take precedence over environment variables.
 | Unverified DCR client cap | `--oauth-dynamic-client-limit <count>` | `MCP_GMAIL_OAUTH_DYNAMIC_CLIENT_LIMIT` | `1000` |
 | DCR inactive age | `--oauth-dynamic-client-max-idle-days <days>` | `MCP_GMAIL_OAUTH_DYNAMIC_CLIENT_MAX_IDLE_DAYS` | `30` |
 | Extra allowed hostname | repeat `--allowed-host <hostname>` | `MCP_GMAIL_ALLOWED_HOSTS` (comma-separated) | public-origin hostname |
+| Extra browser origin | repeat `--allowed-origin <origin>` | `MCP_GMAIL_ALLOWED_ORIGINS` (comma-separated) | exact public origin |
 | Data encryption key | no CLI option | `MCP_GMAIL_ENCRYPTION_KEY` | generated sidecar key when allowed |
 | Log level | `--log-level <level>` | `MCP_GMAIL_LOG_LEVEL` | `info` |
 
@@ -303,7 +311,9 @@ npm test
 npm run build
 ```
 
-Logs are structured JSON on stderr so stdio stdout remains reserved for JSON-RPC.
+Logs are structured JSON on stderr so stdio stdout remains reserved for JSON-RPC. Browser Origin checks compare the exact scheme, hostname and port; Host aliases do not implicitly trust other browser origins. Non-browser requests may omit Origin and still require bearer authorization on HTTP MCP.
+
+Run `npm run test:wire` and `npm run test:package` to verify both wire eras and a production-only installed artifact, including pending OAuth cleanup on EOF. See [MAINTENANCE-2026.md](./MAINTENANCE-2026.md) for limits, test evidence and the separate live Google deployment acceptance gate.
 
 ## Security
 

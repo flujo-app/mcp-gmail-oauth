@@ -166,7 +166,7 @@ function authorizationRequiredFactory(): {
     );
   });
   return {
-    factory: { create } as unknown as GmailClientFactory,
+    factory: { create, run: async () => create() } as unknown as GmailClientFactory,
     create,
   };
 }
@@ -241,3 +241,28 @@ async function waitForResponse(inner: RecordingTransport, id: string | number): 
 function responseById(inner: RecordingTransport, id: string | number): JSONRPCMessage | undefined {
   return inner.sent.find((message) => 'id' in message && message.id === id);
 }
+
+it.each(['capacity', 'duplicate', 'oversized'])('closes the stdio adapter on %s request IDs', async (kind) => {
+  const inner = new RecordingTransport();
+  const wrapper = new StdioOAuthMrtrTransport(inner);
+  const closed = vi.fn();
+  const error = vi.fn();
+  const received = vi.fn();
+  wrapper.onclose = closed;
+  wrapper.onerror = error;
+  wrapper.onmessage = received;
+  await wrapper.start();
+  if (kind === 'capacity') {
+    for (let id = 0; id < 129; id++) inner.receive({jsonrpc:'2.0',id,method:'ping'});
+    expect(received).toHaveBeenCalledTimes(128);
+  } else if (kind === 'duplicate') {
+    inner.receive({jsonrpc:'2.0',id:1,method:'ping'});
+    inner.receive({jsonrpc:'2.0',id:1,method:'tools/list'});
+    expect(received).toHaveBeenCalledOnce();
+  } else {
+    inner.receive({jsonrpc:'2.0',id:'x'.repeat(257),method:'ping'});
+    expect(received).not.toHaveBeenCalled();
+  }
+  expect(error).toHaveBeenCalledOnce();
+  expect(closed).toHaveBeenCalledOnce();
+});

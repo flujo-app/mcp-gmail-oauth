@@ -17,6 +17,7 @@ export interface GoogleTokens {
 }
 
 export interface GmailConnection {
+  connectionId: string;
   principalId: string;
   googleClientId: string;
   googleSubject: string;
@@ -62,6 +63,7 @@ export interface OAuthClient {
   responseTypes: string[];
   tokenEndpointAuthMethod: 'none';
   registrationSource: 'dynamic';
+  registrationMethod?: 'dcr' | 'cimd';
   trustLevel: 'unverified';
   lastUsedAt: number;
   createdAt: number;

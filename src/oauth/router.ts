@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CimdResolver, type CimdNetworkOptions } from './cimd.js';
 
 import {
   Router,
@@ -72,11 +73,13 @@ export interface OAuthRouterOptions {
   dynamicClientMaxIdleMs?: number;
   accessTokenTtlMs?: number;
   refreshTokenTtlMs?: number;
+  cimdNetwork?: CimdNetworkOptions;
 }
 
 export type OAuthStore = Pick<
   SqliteStore,
   | 'saveOAuthClient'
+  | 'saveCimdOAuthClient'
   | 'registerDynamicOAuthClient'
   | 'getOAuthClient'
   | 'touchOAuthClient'
@@ -94,6 +97,7 @@ export type OAuthStore = Pick<
 export interface OAuthRouterResult {
   router: Router;
   urls: OAuthServerUrls;
+  close(): void;
 }
 
 export function createOAuthRouter(options: OAuthRouterOptions): OAuthRouterResult {
@@ -115,6 +119,30 @@ export function createOAuthRouter(options: OAuthRouterOptions): OAuthRouterResul
     DEFAULT_OAUTH_DYNAMIC_CLIENT_MAX_IDLE_DAYS * MILLISECONDS_PER_DAY,
   );
   const router = Router();
+  const cimd = new CimdResolver((document) => {
+    const metadata = parseClientMetadata(document);
+    if ('error' in metadata) throw new Error(metadata.description);
+    return metadata;
+  }, options.cimdNetwork);
+  const ensureCimd = async (value: unknown, response: Response): Promise<boolean> => {
+    if (typeof value !== 'string' || !value.includes('://')) return true;
+    try {
+      const metadata = await cimd.resolve(value);
+      const now = Date.now();
+      if (!options.store.saveCimdOAuthClient({
+        ...metadata, clientId: value, tokenEndpointAuthMethod: 'none',
+        registrationSource: 'dynamic', registrationMethod: 'cimd', trustLevel: 'unverified',
+        lastUsedAt: now, createdAt: now,
+      }, { maxClients: dynamicClientLimit, inactiveBefore: now - dynamicClientMaxIdleMs, now })) {
+        sendOAuthError(response, 'temporarily_unavailable', 'Client registration capacity reached.', 429);
+        return false;
+      }
+      return true;
+    } catch {
+      sendOAuthError(response, 'invalid_client', 'Unable to validate the HTTPS client metadata document.');
+      return false;
+    }
+  };
 
   const abuseProtection = createOAuthAbuseProtection(options.abuseProtection);
   const registrationAbuseProtection = createOAuthAbuseProtection({
@@ -154,7 +182,8 @@ export function createOAuthRouter(options: OAuthRouterOptions): OAuthRouterResul
     ),
   );
 
-  router.get(new URL(urls.authorizationEndpoint).pathname, (request, response) => {
+  router.get(new URL(urls.authorizationEndpoint).pathname, async (request, response) => {
+    if (!await ensureCimd(singleValueRecord(request.query)['client_id'], response)) return;
     beginAuthorization(request, response, options.store, urls, scopes);
   });
 
@@ -180,7 +209,8 @@ export function createOAuthRouter(options: OAuthRouterOptions): OAuthRouterResul
   router.post(
     new URL(urls.tokenEndpoint).pathname,
     urlencoded({ extended: false, limit: MAX_FORM_BYTES, type: 'application/x-www-form-urlencoded' }),
-    (request, response) => {
+    async (request, response) => {
+      if (!await ensureCimd(singleValueRecord(request.body)['client_id'], response)) return;
       exchangeToken(
         request,
         response,
@@ -213,7 +243,7 @@ export function createOAuthRouter(options: OAuthRouterOptions): OAuthRouterResul
   };
   router.use(parseErrorHandler);
 
-  return { router, urls };
+  return { router, urls, close: () => cimd.close() };
 }
 
 function registerClient(
@@ -290,7 +320,7 @@ function beginAuthorization(
     && client.redirectUris.includes(redirectUri);
 
   const fail = (_error: string, description: string): void => {
-    // Every currently supported client is unverified open-DCR metadata. RFC
+    // DCR and CIMD client metadata remain unverified claims. RFC
     // 9700 section 4.11.2 permits a local error page in place of an automatic
     // redirect until the user has confirmed the exact destination.
     sendSecureHtml(response, 400, errorPage('Invalid authorization request', description));
@@ -963,7 +993,7 @@ function consentPage(input: {
   const clientOrigin = input.clientUri === undefined ? undefined : new URL(input.clientUri).origin;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connect Gmail</title></head>
-<body><main><h1>Connect Gmail</h1><p><strong>Unverified dynamically registered client</strong></p>
+<body><main><h1>Connect Gmail</h1><p><strong>Unverified OAuth client</strong></p>
 <p>Client-supplied name: <strong>${escapeHtml(input.clientName)}</strong></p>
 <p>Client ID: <code>${escapeHtml(input.clientId)}</code></p>
 ${clientOrigin === undefined ? '' : `<p>Client website origin: <code>${escapeHtml(clientOrigin)}</code></p>`}

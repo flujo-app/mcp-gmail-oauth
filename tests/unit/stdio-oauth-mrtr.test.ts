@@ -705,6 +705,7 @@ function pendingAuthorization() {
 function readyConnection(): GmailConnection {
   const now = Date.now();
   return {
+    connectionId: 'fixture-generation',
     principalId: 'local-principal',
     googleClientId: 'desktop-client',
     googleSubject: 'google-subject',

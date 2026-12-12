@@ -338,6 +338,9 @@ async function handleLegacyStart(
     message: 'Open Google to connect your Gmail account.',
     url: pending.authorizationUrl.toString(),
     elicitationId: pending.attemptId,
+  }).catch(async (error: unknown) => {
+    await options.coordinator.cancel(options.principalId);
+    throw error;
   });
   if (result.action === 'decline' || result.action === 'cancel') {
     await options.coordinator.cancel(options.principalId);
@@ -470,10 +473,16 @@ export class StdioOAuthMrtrTransport implements Transport {
   }
 
   public async start(): Promise<void> {
-    this.inner.onclose = () => this.onclose?.();
+    this.inner.onclose = () => { this.#requestMethods.clear(); this.onclose?.(); };
     this.inner.onerror = (error) => this.onerror?.(error);
     this.inner.onmessage = (message, extra) => {
       if (isJSONRPCRequest(message)) {
+        if (this.#requestMethods.size >= 128 || this.#requestMethods.has(message.id)
+          || (typeof message.id === 'string' && message.id.length > 256)) {
+          this.onerror?.(new Error('Invalid or excessive concurrent MCP request IDs.'));
+          void this.close().catch(() => undefined);
+          return;
+        }
         this.#requestMethods.set(message.id, message.method);
       }
       this.onmessage?.(message, extra);
